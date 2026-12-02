@@ -26,7 +26,9 @@ export function filterRows(rows: EntryRow[], filters: Record<string, string>): E
 
 export function listEntries(key: string, filters: Record<string, string> = {}): PageResult {
   const matched = filterRows(listRows(key), filters)
-  return { items: matched, total: matched.length, page: 1, size: matched.length }
+  const domain = domainFor(key)
+  const items = domain.decorateRows ? domain.decorateRows(matched) : matched
+  return { items, total: items.length, page: 1, size: items.length }
 }
 
 export function createEntry(key: string, values: Record<string, string>): ActionResult {
@@ -50,7 +52,8 @@ export function createEntry(key: string, values: Record<string, string>): Action
 
 export function runAction(key: string, id: number, action: string): ActionResult {
   const meta = moduleMeta(key)
-  const target = domainFor(key).actionTarget(action)
+  const domain = domainFor(key)
+  const target = domain.actionTarget(action)
   if (!target) {
     return { ok: false, message: `${meta.entity}没有登记「${action}」这个动作` }
   }
@@ -66,9 +69,17 @@ export function runAction(key: string, id: number, action: string): ActionResult
       return { ok: false, message: hold.message }
     }
   }
+  if (domain.actionGuard) {
+    const blocked = domain.actionGuard(rows[index], action)
+    if (blocked) {
+      return { ok: false, message: blocked }
+    }
+  }
+  const extra = domain.onAction ? domain.onAction(rows[index], action) ?? {} : {}
   const lastStatus = meta.statuses[meta.statuses.length - 1]
   const updated: EntryRow = {
     ...rows[index],
+    ...extra,
     status: target,
     pending: target !== lastStatus && target !== '已确认',
     abnormal: NEGATIVE_ACTIONS.some((verb) => action.startsWith(verb)),
@@ -93,18 +104,24 @@ function csvCell(value: unknown): string {
 export function exportEntries(
   key: string,
   filters: Record<string, string> = {},
+  mode = 'default',
 ): { filename: string; content: string } {
   const meta = moduleMeta(key)
+  const domain = domainFor(key)
+  const matched = filterRows(listRows(key), filters)
+  if (domain.buildExport) {
+    return domain.buildExport(matched, filters, mode)
+  }
   const header = ['id', ...meta.fields, 'status']
   const lines = [header.map(csvCell).join(',')]
-  for (const row of filterRows(listRows(key), filters)) {
+  for (const row of matched) {
     lines.push([row.id, ...meta.fields.map((field) => row[field] ?? ''), row.status].map(csvCell).join(','))
   }
   return { filename: `${meta.key}.csv`, content: `\uFEFF${lines.join('\n')}` }
 }
 
-export function downloadEntries(key: string, filters: Record<string, string> = {}): void {
-  const { filename, content } = exportEntries(key, filters)
+export function downloadEntries(key: string, filters: Record<string, string> = {}, mode?: string): void {
+  const { filename, content } = exportEntries(key, filters, mode)
   const blob = new Blob([content], { type: 'text/csv;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')

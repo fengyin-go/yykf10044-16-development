@@ -9,7 +9,19 @@
         <button class="btn primary" data-testid="open-create" type="button" @click="openCreate">
           登记{{ meta.entity }}
         </button>
-        <button class="btn" data-testid="export" type="button" @click="exportRows">
+        <template v-if="exportModes.length">
+          <button
+            v-for="item in exportModes"
+            :key="item.mode"
+            class="btn"
+            :data-testid="`export-${item.mode}`"
+            type="button"
+            @click="exportRows(item.mode)"
+          >
+            {{ item.label }}
+          </button>
+        </template>
+        <button v-else class="btn" data-testid="export" type="button" @click="exportRows()">
           导出{{ meta.name }}清单
         </button>
       </div>
@@ -41,6 +53,7 @@
       <thead>
         <tr>
           <th v-for="column in meta.fields" :key="column">{{ column }}</th>
+          <th v-for="column in derivedFields" :key="column">{{ column }}</th>
           <th>当前状态</th>
           <th>可执行动作</th>
         </tr>
@@ -48,6 +61,7 @@
       <tbody>
         <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`" :data-status="String(row.status)">
           <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
+          <td v-for="column in derivedFields" :key="column">{{ row[column] ?? '—' }}</td>
           <td>{{ row.status }}</td>
           <td class="row-actions">
             <button
@@ -63,7 +77,7 @@
           </td>
         </tr>
         <tr v-if="!rows.length">
-          <td :colspan="meta.fields.length + 2" class="empty-state">
+          <td :colspan="meta.fields.length + derivedFields.length + 2" class="empty-state">
             暂无{{ meta.name }}数据，可先登记{{ meta.entity }}
           </td>
         </tr>
@@ -115,6 +129,8 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const derivedFields = meta.derivedFields ?? []
+const exportModes = meta.exportModes ?? []
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -135,10 +151,10 @@ function resetFilters() {
   void reload()
 }
 
-async function exportRows() {
+async function exportRows(mode?: string) {
   errorMessage.value = ''
   try {
-    await downloadEntries(meta.key, filters.value)
+    await downloadEntries(meta.key, filters.value, mode)
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '导出失败'
   }
